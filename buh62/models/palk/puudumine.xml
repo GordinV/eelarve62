@@ -20,8 +20,8 @@
                                        p.lepingid,
                                        p.libid,
                                        p.summa,
-                                       (p.properties -&gt;&gt; 'uleajatunnid')::numeric         as uleajatunnid_salvestatud,
-                                       (p.properties -&gt;&gt; 'pidu_tunnid')::numeric          as pidu_tunnid_salvestatud,
+                                       (p.properties -&gt;&gt; 'uleajatunnid')::numeric                               as uleajatunnid_salvestatud,
+                                       (p.properties -&gt;&gt; 'pidu_tunnid')::numeric                                as pidu_tunnid_salvestatud,
                                        p.kpv1,
                                        p.kpv2,
                                        p.paevad,
@@ -71,13 +71,13 @@
                                        (p.properties -&gt;&gt; 'avg_paeva_summa')::numeric                            as avg_paeva_summa,
                                        case
                                            when (p.properties -&gt;&gt; 'algorithm')::text ilike '%sitsi%'
-                                               then (p.properties -&gt;&gt; 'arv_paevad_perioodis')::integer
+                                               then (p.properties -&gt;&gt; 'arv_paevad_perioodis')::numeric
                                            when p.properties -&gt;&gt; 'puhkuse_summa' is not null and
                                                 (p.properties -&gt;&gt; 'puhkuse_summa')::numeric &gt; 0
                                                then round((p.properties -&gt;&gt; 'puhkuse_summa')::numeric /
-                                                          (p.properties -&gt;&gt; 'avg_paeva_summa')::numeric, 0)
-                                           else (p.properties -&gt;&gt; 'arv_paevad_perioodis')::integer
-                                           end::integer                                                         as arv_paevad_perioodis,
+                                                          (p.properties -&gt;&gt; 'avg_paeva_summa')::numeric, 2)
+                                           else (p.properties -&gt;&gt; 'arv_paevad_perioodis')::numeric
+                                           end::numeric                                                         as arv_paevad_perioodis,
                                        p.properties -&gt;&gt; 'selg'                                                  as selg,
                                        coalesce((p.properties -&gt;&gt; 'konto'), '')::varchar(20)                    as konto,
                                        (p.properties -&gt;&gt; 'allikas')::varchar(20)                                as allikas,
@@ -96,7 +96,16 @@
                                        (p.properties -&gt;&gt; 'eelmise_puudumine_id')::integer                       as eelmise_puudumine_id,
                                        (p.properties -&gt;&gt; 'allikas_e')::varchar(20)                              as allikas_e,
                                        (p.properties -&gt;&gt; 'allikas_j')::varchar(20)                              as allikas_j,
-                                       (p.properties -&gt;&gt; 'pohi_leping_id')::integer                             as pohi_lepingid
+                                       (p.properties -&gt;&gt; 'pohi_leping_id')::integer                             as pohi_lepingid,
+                                       p.properties -&gt;&gt; 'uhendatud_pudumised'                                   as uhendatud_pudumised,
+                                       (p.properties -&gt;&gt; 'uhendatud_puudumisega')::numeric                      as uhendatud_puudumisega,
+                                       CASE
+                                           WHEN (p.properties -&gt;&gt; 'uhendatud_puudumisega') IS NOT NULL THEN TRUE
+                                           WHEN jsonb_typeof(p.properties -&gt; 'uhendatud_pudumised') = 'array'
+                                               AND jsonb_array_length(p.properties -&gt; 'uhendatud_pudumised') &gt; 0 THEN TRUE
+                                           ELSE FALSE
+                                           END AS kas_svodis
+
                                    FROM
                                        palk.puudumine                               p
                                            inner join      palk.tooleping           t on t.id = p.lepingid
@@ -106,7 +115,8 @@
                                        p.id = $1
                                ),
                   tunnid as (
-                                   select u.*
+                                   select
+                                       u.*
                                    from
                                        puudumine                                                                  p,
                                        palk.get_uletunnid(jsonb_build_object('alg_kpv', p.kpv1, 'lopp_kpv', p.kpv2,
@@ -123,15 +133,28 @@
                                    from
                                        puudumine p
                                    where
-                                       p.puudumiste_liik::text not in ('KOOLITUS')                                   
+                                       p.puudumiste_liik::text not in ('KOOLITUS')
                                )
               select
                   p.*,
-                  case when p.uleajatunnid_salvestatud is null then  t.ule_tunnid else p.uleajatunnid_salvestatud end::numeric(6,3) as uleajatunnid,
-                  case when p.pidu_tunnid_salvestatud is null then t.pidu_tunnid else p.pidu_tunnid_salvestatud end as pidu_tunnid
+                  case
+                      when p.uleajatunnid_salvestatud is null then t.ule_tunnid
+                      else p.uleajatunnid_salvestatud end::numeric(6, 3) as uleajatunnid,
+                  case
+                      when p.pidu_tunnid_salvestatud is null then t.pidu_tunnid
+                      else p.pidu_tunnid_salvestatud end                 as pidu_tunnid,
+                  COALESCE(up.uhendatud_tunnid, 0)::NUMERIC              AS uhendatud_tunnid,
+                  COALESCE(up.uhendatud_paevad, 0)::NUMERIC              AS uhendatud_paevad
               from
-                  puudumine p,
-                  tunnid    t</sql>
+                  puudumine                p
+                      CROSS JOIN tunnid    t
+                      LEFT JOIN  LATERAL palk.get_uhendatud_paevad(
+                          CASE
+                              WHEN NULLIF(btrim(p.uhendatud_pudumised), '') IS NOT NULL
+                                  THEN p.uhendatud_pudumised::JSONB
+                              ELSE '[]'::JSONB
+                              END
+                                         ) up ON TRUE</sql>
     <sqlAsNew>SELECT
                       $1 :: INTEGER        AS id,
                       $2 :: INTEGER        AS userid,
@@ -168,7 +191,7 @@
                       liik::varchar(20),
                       eesti::varchar(120),
                       vene::varchar(120),
-                      kas_luba_allikad::integer  
+                      kas_luba_allikad::integer
                   from
                       palk.com_puudumiste_tyyp
                   where
@@ -180,15 +203,18 @@
   <select>
     <sql>
                 select
-                    p.id , 
-                    p.eesti::varchar(254) as nimetus, 
-                    pt.kood::varchar(20), 
+                    p.id,
+                    p.eesti::varchar(254) as nimetus,
+                    pt.kood::varchar(20),
                     p.liik
                 from
-                    (select distinct unnest(p.vs_kooded) as kood
-                     from palk.com_puudumiste_tyyp p )
-                                                            pt
-                        inner join palk.com_puudumiste_tyyp p on array[pt.kood] &lt;@ p.vs_kooded
+                    (
+                        select distinct
+                            unnest(p.vs_kooded) as kood
+                        from
+                            palk.com_puudumiste_tyyp p
+                    )                                       pt
+                        inner join palk.com_puudumiste_tyyp p on array [pt.kood] &lt;@ p.vs_kooded
                 where
                     p.kas_kehtiv</sql>
     <query />
@@ -306,6 +332,20 @@
     <query />
     <multiple>true</multiple>
     <alias>details</alias>
+  </select>
+  <select>
+    <sql>SELECT
+                      palk.sp_delete_palk_oper($2:: INTEGER, po.parentid, FALSE)
+                  FROM
+                      palk.palk_oper po
+                  WHERE
+                        po.lepingid = $3 :: INTEGER
+                    and (po.properties -&gt;&gt; 'puudumise_id') is not null
+                    and coalesce((po.properties -&gt;&gt; 'puudumise_id')::integer, 0) = $1::INTEGER</sql>
+    <query />
+    <multiple>false</multiple>
+    <alias>kustutaArvestatudPuhkus</alias>
+    <not_initial_load>true</not_initial_load>
   </select>
   <selectAsLibs>
     <sql></sql>
