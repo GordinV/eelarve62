@@ -54,19 +54,18 @@
                                                 $4::date as kpv1,
                                                 $5::date as kpv2
                                         ),
-                              palk_jaak as (
-                                            select
-                                                max(id) as id,
-                                                lepingid
-                                            from
-                                                params,
-                                                palk.palk_jaak pj
-                                            where
-                                                make_date(pj.aasta, pj.kuu, 1) &lt;
-                                                make_date(year(params.kpv1), month(params.kpv1), 01)
-                                            group by lepingid
-                                        ),
-
+                              palk_jaak AS (
+                                               SELECT DISTINCT ON (pj.lepingid)
+                                                   pj.id,
+                                                   pj.aasta * 1000 + pj.kuu       AS period,
+                                                   pj.lepingid,
+                                                   pj.jaak,
+                                                   make_date(pj.aasta, pj.kuu, 1) AS period_kpv
+                                               FROM params,
+                                                    palk.palk_jaak pj
+                                               WHERE (pj.aasta, pj.kuu) &lt; (EXTRACT(YEAR FROM params.kpv1)::INTEGER, EXTRACT(MONTH FROM params.kpv1)::INTEGER)
+                                               ORDER BY pj.lepingid, pj.aasta DESC, pj.kuu DESC, pj.id DESC
+                                           ),
                               jaak as (
                                             select
                                                 j.lepingid,
