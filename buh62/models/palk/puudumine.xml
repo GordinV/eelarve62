@@ -20,6 +20,7 @@
                                        p.lepingid,
                                        p.libid,
                                        p.summa,
+                                       
                                        (p.properties -&gt;&gt; 'uleajatunnid')::numeric                               as uleajatunnid_salvestatud,
                                        (p.properties -&gt;&gt; 'pidu_tunnid')::numeric                                as pidu_tunnid_salvestatud,
                                        p.kpv1,
@@ -100,11 +101,11 @@
                                        p.properties -&gt;&gt; 'uhendatud_pudumised'                                   as uhendatud_pudumised,
                                        (p.properties -&gt;&gt; 'uhendatud_puudumisega')::numeric                      as uhendatud_puudumisega,
                                        CASE
-                                           WHEN (p.properties -&gt;&gt; 'uhendatud_puudumisega') IS NOT NULL THEN TRUE
+                                           WHEN (p.properties -&gt;&gt; 'uhendatud_puudumisega') IS NOT NULL THEN 1
                                            WHEN jsonb_typeof(p.properties -&gt; 'uhendatud_pudumised') = 'array'
-                                               AND jsonb_array_length(p.properties -&gt; 'uhendatud_pudumised') &gt; 0 THEN TRUE
-                                           ELSE FALSE
-                                           END AS kas_svodis
+                                               AND jsonb_array_length(p.properties -&gt; 'uhendatud_pudumised') &gt; 0 THEN 1
+                                           ELSE 0
+                                           END::integer AS kas_svodis
 
                                    FROM
                                        palk.puudumine                               p
